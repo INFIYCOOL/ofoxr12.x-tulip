@@ -1,0 +1,78 @@
+version = 1
+SPDX-PackageName = "OrangeFox-whyred-R12"
+SPDX-PackageSupplier = "INFIYCOOL (port); Vektor010 (original tree)"
+SPDX-PackageDownloadLocation = "NOASSERTION"
+
+# Note: Inline SPDX-tagged files keep their inline headers directly:
+# - Apache-2.0: Android.bp, Android.mk, AndroidProducts.mk, BoardConfig.mk,
+#   fox_whyred.mk, twrp_whyred.mk, vendorsetup.sh
+# - GPL-3.0-or-later: device.mk
+# - Apache-2.0: scripts/fetch-kernel.sh
+# - BSD-3-Clause: recovery/root/init.recovery.qcom.rc,
+#   recovery/root/init.recovery.usb.rc
+# Files in LICENSES/ and .gitignore patterns are excluded per REUSE Spec 3.3.
+
+# CI workflow & gitignore (authored by Vektor010 for OrangeFox CI)
+[[annotations]]
+path = [
+    ".github/workflows/build_ofox.yml",
+    ".gitignore",
+]
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 Vektor010"
+SPDX-License-Identifier = "GPL-3.0-or-later"
+
+# Mixed wrapper + unconfirmed-license FBEv2 patch fragments from xyz-sundram
+[[annotations]]
+path = "ci/apply_ci_patches.py"
+precedence = "closest"
+SPDX-FileCopyrightText = [
+    "2026 Vektor010",
+    "2026 xyz-sundram <sundaramxd@outlook.com>",
+]
+SPDX-License-Identifier = "LicenseRef-Mixed-Unconfirmed-Fragments"
+
+# Device/recovery configs without inline SPDX or confirmed upstream license -> UNKNOWN
+[[annotations]]
+path = [
+    "recovery.fstab",
+    "system.prop",
+    "recovery/root/system/etc/twrp.flags",
+]
+precedence = "closest"
+SPDX-FileCopyrightText = "NONE"
+SPDX-License-Identifier = "LicenseRef-Unconfirmed-Upstream"
+
+[[annotations]]
+path = [
+    "recovery/root/system/etc/vintf/manifest.xml",
+    "recovery/root/system/etc/vintf/compatibility_matrix.xml",
+]
+precedence = "closest"
+SPDX-FileCopyrightText = "NONE"
+SPDX-License-Identifier = "LicenseRef-Unconfirmed-Upstream"
+
+# Proprietary Qualcomm / Xiaomi vendor blobs & vendor VINTF (no redistribution license granted)
+[[annotations]]
+path = [
+    "recovery/root/system/bin/**",
+    "recovery/root/system/lib64/**",
+    "recovery/root/vendor/**",
+]
+precedence = "closest"
+SPDX-FileCopyrightText = [
+    "Qualcomm Technologies, Inc.",
+    "Xiaomi Inc.",
+]
+SPDX-License-Identifier = "LicenseRef-Proprietary-Qualcomm-Xiaomi"
+
+# Documentation
+[[annotations]]
+path = [
+    "README.md",
+    "THIRD_PARTY_NOTICES.md",
+    "LICENSE",
+]
+precedence = "closest"
+SPDX-FileCopyrightText = ["2026 Vektor010 (Skylake159)", "2026 INFIYCOOL"]
+SPDX-License-Identifier = "CC-BY-4.0"

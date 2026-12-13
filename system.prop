@@ -1,0 +1,20 @@
+#
+# System properties for Xiaomi Redmi Note 5 Pro (whyred)
+#
+ro.product.device=whyred
+ro.product.model=Redmi Note 5 Pro
+ro.product.brand=Xiaomi
+ro.product.manufacturer=Xiaomi
+ro.product.name=whyred
+ro.product.board=sdm660
+ro.board.platform=sdm660
+sys.usb.controller=a800000.dwc3
+sys.usb.rndis.func.name=rndis_bam
+sys.usb.rmnet.func.name=rmnet_bam
+sys.usb.mtp.device_type=3
+ro.recovery.usb.vid=18D1
+ro.recovery.usb.adb.pid=4EE7
+ro.recovery.usb.fastboot.pid=4EE0
+ro.crypto.dm_default_key.options_format.version=2
+ro.crypto.volume.filenames_mode=aes-256-cts
+ro.crypto.volume.options=::v2
