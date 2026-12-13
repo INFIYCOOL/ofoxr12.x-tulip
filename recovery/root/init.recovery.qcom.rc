@@ -50,6 +50,11 @@ on fs
     wait /dev/block/platform/soc/${ro.boot.bootdevice}
     symlink /dev/block/platform/soc/${ro.boot.bootdevice} /dev/block/bootdevice
     write /sys/touchpanel/double_tap 1
+    # QTI keymaster/gatekeeper load their TAs from /vendor/firmware_mnt/image.
+    # Mount the modem firmware partition early, before prepdecrypt starts keymaster.
+    mkdir /firmware 0771 system system
+    mount vfat /dev/block/bootdevice/by-name/modem /firmware ro shortname=lower uid=1000 gid=1000 dmask=227 fmask=337
+    symlink /firmware /vendor/firmware_mnt
 
 on boot
     write /sys/block/mmcblk0/queue/scheduler mq-deadline
