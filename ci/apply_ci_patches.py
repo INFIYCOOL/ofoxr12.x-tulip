@@ -511,6 +511,34 @@ def patch_fbe_decryption(build_dir: pathlib.Path) -> None:
         print("Patched system/vold/Decrypt.{h,cpp} (snapshot prepareKeystoreDatabase + fscrypt_reload_de_keys)")
 
 
+def patch_decrypt_service_wait(build_dir: pathlib.Path) -> None:
+    pm = build_dir / "bootable/recovery/partitionmanager.cpp"
+    if not pm.is_file():
+        raise RuntimeError(f"Missing {pm}")
+    src = pm.read_text(encoding="utf-8")
+    if "Wait for prepdecrypt to patch" in src:
+        print("Already patched: partitionmanager.cpp decrypt service wait")
+        return
+    old = (
+        "\t// Sleep for a bit so that services can start if needed\n"
+        "\tsleep(1);\n"
+    )
+    new = (
+        "\t// Wait for prepdecrypt to patch ROM props before keymaster starts.\n"
+        "\tfor (int i = 0; i < 50; i++) {\n"
+        "\t\tchar crypto_ready[PROPERTY_VALUE_MAX];\n"
+        '\t\tproperty_get("crypto.ready", crypto_ready, "0");\n'
+        '\t\tif (strcmp(crypto_ready, "1") == 0) break;\n'
+        "\t\tusleep(100000);\n"
+        "\t}\n"
+        "\tsleep(1);\n"
+    )
+    if old not in src:
+        raise RuntimeError("Anchor not found in partitionmanager.cpp: Set_Crypto_Type sleep")
+    pm.write_text(src.replace(old, new, 1), encoding="utf-8")
+    print("Patched bootable/recovery/partitionmanager.cpp (wait for prepdecrypt before decryption)")
+
+
 def main() -> None:
     if len(sys.argv) != 2:
         raise SystemExit(f"Usage: {sys.argv[0]} <BUILD_DIR>")
@@ -522,6 +550,7 @@ def main() -> None:
     patch_about_credits(build_dir)
     patch_lockscreen_swipe_and_gestures(build_dir)
     patch_fbe_decryption(build_dir)
+    patch_decrypt_service_wait(build_dir)
 
 
 if __name__ == "__main__":

@@ -57,5 +57,3 @@ on boot
     write /sys/block/mmcblk0/queue/iostats 0
     start health-hal-2-1
     setprop sys.usb.config adb
-    # Bring QSEECom/keymaster up even if the prepdecrypt trigger is missed.
-    setprop crypto.ready 1
