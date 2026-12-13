@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 
-FDEVICE="tulip"
+FDEVICE="whyred"
 
 fox_get_target_device() {
     local chkdev
@@ -24,9 +24,8 @@ if [ "$1" = "$FDEVICE" ] || [ "$FOX_BUILD_DEVICE" = "$FDEVICE" ]; then
     export LC_ALL="C.UTF-8"
     export ALLOW_MISSING_DEPENDENCIES=true
     export FOX_VANILLA_BUILD=1
-    export OF_MAINTAINER="Skylake159"
-    export FOX_NO_BLANK_DT2W=1
-    export TARGET_DEVICE_ALT="tulip,tulip_global,twolip"
+    export OF_MAINTAINER="INFIYCOOL"
+    export TARGET_DEVICE_ALT="whyred"
     export FOX_RECOVERY_INSTALL_PARTITION="/dev/block/bootdevice/by-name/recovery"
     export FOX_RECOVERY_SYSTEM_PARTITION="/dev/block/mapper/system"
     export FOX_RECOVERY_VENDOR_PARTITION="/dev/block/mapper/vendor"
@@ -39,17 +38,13 @@ if [ "$1" = "$FDEVICE" ] || [ "$FOX_BUILD_DEVICE" = "$FDEVICE" ]; then
     export FOX_USE_TAR_BINARY=1
     export FOX_USE_XZ_UTILS=1
     export FOX_USE_GREP_BINARY=1
-    export FOX_USE_UNZIP_BINARY=1
     export FOX_USE_LZ4_BINARY=1
     export FOX_USE_ZSTD_BINARY=1
     export FOX_REPLACE_TOOLBOX_GETPROP=1
 
-    export OF_SCREEN_H=2280
-    export OF_STATUS_H=80
+    export OF_SCREEN_H=2160
     export OF_STATUS_INDENT_LEFT=48
     export OF_STATUS_INDENT_RIGHT=48
-    export OF_HIDE_NOTCH=1
-    export OF_CLOCK_POS=1
     export OF_ALLOW_DISABLE_NAVBAR=0
     export OF_USE_GREEN_LED=0
 
@@ -57,8 +52,6 @@ if [ "$1" = "$FDEVICE" ] || [ "$FOX_BUILD_DEVICE" = "$FDEVICE" ]; then
     export OF_USE_DMCTL=1
     export OF_UNBIND_SDCARD_F2FS=1
     export OF_WIPE_METADATA_AFTER_DATAFORMAT=1
-    export OF_FORCE_CASEFOLDING=1
-    export OF_IGNORE_LOGICAL_MOUNT_ERRORS=1
     export OF_NO_TREBLE_COMPATIBILITY_CHECK=1
     export OF_NO_MIUI_PATCH_WARNING=1
     export OF_DISABLE_MIUI_OTA_BY_DEFAULT=1

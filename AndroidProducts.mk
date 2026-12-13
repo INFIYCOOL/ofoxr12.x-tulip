@@ -8,8 +8,8 @@
 #
 
 PRODUCT_MAKEFILES := \
-    $(LOCAL_DIR)/twrp_tulip.mk
+    $(LOCAL_DIR)/twrp_whyred.mk
 
 COMMON_LUNCH_CHOICES := \
-    twrp_tulip-bp2a-eng \
-    twrp_tulip-eng
+    twrp_whyred-bp2a-eng \
+    twrp_whyred-eng

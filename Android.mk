@@ -9,7 +9,7 @@
 
 LOCAL_PATH := $(call my-dir)
 
-ifeq ($(TARGET_DEVICE),tulip)
+ifeq ($(TARGET_DEVICE),whyred)
 
 include $(call all-makefiles-under,$(LOCAL_PATH))
 

@@ -21,11 +21,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
 
-DEVICE_PATH := device/xiaomi/tulip
+DEVICE_PATH := device/xiaomi/whyred
 
 PRODUCT_CHECK_PREBUILT_MAX_PAGE_SIZE := false
 
-# tulip launched with Android 8.1 (API 27). Required on AOSP 16+ so retrofit
+# whyred launched with Android 8.1 (API 27). Required on AOSP 16+ so retrofit
 # dynamic partitions are accepted by build validation.
 PRODUCT_SHIPPING_API_LEVEL := 27
 

@@ -27,7 +27,7 @@
 # OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF
 # ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #
-# USB configfs + FunctionFS setup for Xiaomi Redmi Note 6 Pro (tulip, a800000.dwc3)
+# USB configfs + FunctionFS setup for Xiaomi Redmi Note 5 Pro (whyred, a800000.dwc3)
 # Uses ffs.adb, ffs.fastboot, and ffs.mtp so fox_16.0 MtpFfsHandle binds cleanly without EBUSY.
 
 on init

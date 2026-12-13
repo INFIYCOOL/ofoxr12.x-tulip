@@ -6,10 +6,10 @@
 # Copyright (C) 2026 Vektor010
 # SPDX-License-Identifier: Apache-2.0
 #
-# Xiaomi Redmi Note 6 Pro (tulip) - OrangeFox R12.0 (fox_16.0)
+# Xiaomi Redmi Note 5 Pro (whyred) - OrangeFox R12.0 (fox_16.0)
 #
 
-PRODUCT_RELEASE_NAME := tulip
+PRODUCT_RELEASE_NAME := whyred
 
 DEVICE_PATH := device/xiaomi/$(PRODUCT_RELEASE_NAME)
 
@@ -24,14 +24,14 @@ $(call inherit-product, vendor/twrp/config/common.mk)
 # Inherit device hardware configuration
 $(call inherit-product, $(DEVICE_PATH)/device.mk)
 
-# Device identifiers (fixed from legacy whyred "Redmi Note 5 Pro" string)
+# Device identifiers
 PRODUCT_DEVICE := $(PRODUCT_RELEASE_NAME)
 PRODUCT_NAME := twrp_$(PRODUCT_RELEASE_NAME)
 PRODUCT_BRAND := Xiaomi
-PRODUCT_MODEL := Redmi Note 6 Pro
+PRODUCT_MODEL := Redmi Note 5 Pro
 PRODUCT_MANUFACTURER := Xiaomi
 
 PRODUCT_BUILD_PROP_OVERRIDES += \
-    PRIVATE_BUILD_DESC="tulip-user 9 PKQ1.180904.001 V12.0.1.0.PEKMIXM release-keys"
+    PRIVATE_BUILD_DESC="whyred-user 9 PKQ1.180904.001 V12.0.3.0.PEIMIXM release-keys"
 
-BUILD_FINGERPRINT := Xiaomi/tulip/tulip:9/PKQ1.180904.001/V12.0.1.0.PEKMIXM:user/release-keys
+BUILD_FINGERPRINT := xiaomi/whyred/whyred:9/PKQ1.180904.001/V12.0.3.0.PEIMIXM:user/release-keys

@@ -1,4 +1,4 @@
-# TWRP / OrangeFox physical partition flags for Redmi Note 6 Pro (tulip)
+# TWRP / OrangeFox physical partition flags for Redmi Note 5 Pro (whyred)
 # Note: Logical partitions (system, system_ext, product, vendor, odm), /data, /cache and /metadata
 # are managed via recovery.fstab so dynamic mapping and F2FS/EXT4 formatting work cleanly.
 

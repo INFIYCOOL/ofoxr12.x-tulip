@@ -6,11 +6,11 @@
 # Copyright (C) 2026 Vektor010
 # SPDX-License-Identifier: Apache-2.0
 #
-# Xiaomi Redmi Note 6 Pro (tulip) - OrangeFox R12.0 (fox_16.0)
-# Self-contained device tree with A17 4.19.325 kernel and clean QTI keymaster@3.0/gatekeeper@1.0 crypto blobs.
+# Xiaomi Redmi Note 5 Pro (whyred) - OrangeFox R12.0 (fox_16.0)
+# Ported from Vektor010/OrangeFox-tulip-R12. Kernel: San 4.19.325 v1.3, whyred-only build.
 #
 
-DEVICE_PATH := device/xiaomi/tulip
+DEVICE_PATH := device/xiaomi/whyred
 
 # Build compatibility (AOSP 16 / fox_16.0)
 ALLOW_MISSING_DEPENDENCIES := true
@@ -35,7 +35,7 @@ TARGET_2ND_CPU_VARIANT := generic
 TARGET_2ND_CPU_VARIANT_RUNTIME := cortex-a73
 
 # Assert
-TARGET_OTA_ASSERT_DEVICE := tulip,tulip_global,twolip
+TARGET_OTA_ASSERT_DEVICE := whyred
 
 # Bootloader & platform
 TARGET_BOOTLOADER_BOARD_NAME := sdm660
@@ -45,7 +45,7 @@ TARGET_BOARD_PLATFORM_GPU := qcom-adreno509
 BOARD_USES_QCOM_HARDWARE := true
 TARGET_USES_ION := true
 
-# Kernel (prebuilt 4.19 Image.gz-dtb trimmed to SDM636 E7T msm-id 345)
+# Kernel: prebuilt Image.gz-dtb (one whyred DTB, msm-id 345), fetched by scripts/fetch-kernel.sh
 TARGET_KERNEL_ARCH := arm64
 TARGET_KERNEL_HEADER_ARCH := arm64
 BOARD_KERNEL_BASE := 0x00000000
@@ -66,7 +66,7 @@ BOARD_MKBOOTIMG_ARGS += --os_version 17.0.0 --os_patch_level 2026-12
 
 BOARD_KERNEL_CMDLINE := console=ttyMSM0,115200n8 androidboot.console=ttyMSM0 earlycon=msm_serial_dm,0xc170000 androidboot.hardware=qcom user_debug=31 msm_rtb.filter=0x37 ehci-hcd.park=3 lpm_levels.sleep_disabled=1 service_locator.enable=1 androidboot.configfs=true androidboot.usbcontroller=a800000.dwc3 androidboot.selinux=permissive androidboot.boot_devices=soc/c0c4000.sdhci buildvariant=eng
 
-# Keep gzip ramdisk & AVB disabled for tulip bootloader/4.19 compatibility
+# Keep gzip ramdisk & AVB disabled for the sdm660 bootloader/4.19 kernel
 BOARD_RAMDISK_USE_LZ4 := false
 BOARD_AVB_ENABLE := false
 
@@ -81,14 +81,14 @@ BOARD_HAS_NO_REAL_SDCARD := false
 TARGET_USERIMAGES_USE_EXT4 := true
 TARGET_USERIMAGES_USE_F2FS := true
 
-# Retrofit Dynamic Partitions (exact tulip mmcblk0p63 cust size = 871,366,656 bytes)
+# Retrofit Dynamic Partitions (whyred cust = 872,415,232 bytes)
 BOARD_USES_METADATA_PARTITION := true
 BOARD_SUPER_PARTITION_GROUPS := qti_dynamic_partitions
 BOARD_SUPER_PARTITION_METADATA_DEVICE := system
 BOARD_SUPER_PARTITION_BLOCK_DEVICES := system vendor cust
 BOARD_SUPER_PARTITION_SYSTEM_DEVICE_SIZE := 3221225472
 BOARD_SUPER_PARTITION_VENDOR_DEVICE_SIZE := 2147483648
-BOARD_SUPER_PARTITION_CUST_DEVICE_SIZE := 871366656
+BOARD_SUPER_PARTITION_CUST_DEVICE_SIZE := 872415232
 BOARD_QTI_DYNAMIC_PARTITIONS_PARTITION_LIST := system vendor system_ext product odm
 BOARD_SUPER_PARTITION_SIZE := $(shell expr $(BOARD_SUPER_PARTITION_VENDOR_DEVICE_SIZE) + $(BOARD_SUPER_PARTITION_CUST_DEVICE_SIZE) + $(BOARD_SUPER_PARTITION_SYSTEM_DEVICE_SIZE))
 BOARD_QTI_DYNAMIC_PARTITIONS_SIZE := $(shell expr $(BOARD_SUPER_PARTITION_SIZE) - 4194304 )
@@ -123,7 +123,7 @@ TARGET_RECOVERY_QCOM_RTC_FIX := true
 RECOVERY_SDCARD_ON_DATA := true
 TW_THEME := portrait_hdpi
 TARGET_SCREEN_WIDTH := 1080
-TARGET_SCREEN_HEIGHT := 2280
+TARGET_SCREEN_HEIGHT := 2160
 TARGET_SCREEN_DENSITY := 440
 TW_BRIGHTNESS_PATH := "/sys/class/leds/lcd-backlight/brightness"
 TW_DEFAULT_BRIGHTNESS := 1433
@@ -145,7 +145,7 @@ TW_EXCLUDE_APEX := true
 TW_EXCLUDE_LPDUMP := true
 TW_EXTRA_LANGUAGES := false
 TW_USE_SERIALNO_PROPERTY_FOR_DEVICE_ID := true
-TW_DEVICE_VERSION := R12.0_Skylake159
+TW_DEVICE_VERSION := R12.0_whyred
 
 # Debugging
 TARGET_USES_LOGD := true
@@ -163,5 +163,5 @@ TARGET_SYSTEM_PROP += $(DEVICE_PATH)/system.prop
 
 # OrangeFox build configuration (included so OF_* reach Soong bridge & orangefox.mk)
 -include bootable/recovery/orangefox_soong.mk
--include $(DEVICE_PATH)/fox_tulip.mk
+-include $(DEVICE_PATH)/fox_whyred.mk
 -include $(DEVICE_PATH)/ci_overrides.mk
