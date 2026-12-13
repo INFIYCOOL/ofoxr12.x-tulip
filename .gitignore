@@ -5,3 +5,4 @@ ci_overrides.mk
 __pycache__/
 *.pyc
 .DS_Store
+prebuilt/
