@@ -487,6 +487,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: R12.0-whyred-${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
           name: OrangeFox R12.0 for Redmi Note 5 Pro (whyred) - build ${{ github.run_number }}
           prerelease: true
           body: |
