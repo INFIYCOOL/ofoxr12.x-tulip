@@ -539,6 +539,199 @@ def patch_decrypt_service_wait(build_dir: pathlib.Path) -> None:
     print("Patched bootable/recovery/partitionmanager.cpp (wait for prepdecrypt before decryption)")
 
 
+def patch_fbe_dun_and_logging(build_dir: pathlib.Path) -> None:
+    """Allow the ROM's emmc_optimized FBEv2 policy in recovery and log DE-key failures."""
+    fsc = build_dir / "system/vold/FsCrypt.cpp"
+    if not fsc.is_file():
+        raise RuntimeError(f"Missing {fsc}")
+    src = fsc.read_text(encoding="utf-8")
+    if "whyred: allow emmc_optimized" in src:
+        print("Already patched: FsCrypt.cpp emmc_optimized bypass")
+    else:
+        old_fn = '''static bool init_data_file_encryption_options() {
+    if (fstab_default.empty()) {
+        if (!ReadDefaultFstab(&fstab_default)) {
+            PLOG(ERROR) << "Failed to open default fstab";
+            return false;
+        }
+    }
+    auto entry = GetEntryForMountPoint(&fstab_default, DATA_MNT_POINT);
+    if (entry == nullptr) {
+        LOG(ERROR) << "No mount point entry for " << DATA_MNT_POINT;
+        return false;
+    }
+    if (!ParseOptions(entry->encryption_options, &s_data_options)) {
+        LOG(ERROR) << "Unable to parse encryption options for " << DATA_MNT_POINT ": "
+                   << entry->encryption_options;
+        return false;
+    }
+    if ((s_data_options.flags & FSCRYPT_POLICY_FLAG_IV_INO_LBLK_32) &&
+        !DoesHardwareSupportOnly32DunBits(entry->blk_device)) {
+        // This would unnecessarily reduce security and not be compliant with the CDD.
+        LOG(ERROR) << "The emmc_optimized encryption flag is only allowed on hardware limited to "
+                      "32-bit DUNs.  Remove this flag from the device's fstab";
+        return false;
+    }
+    if (s_data_options.version == 1 || !retry) {
+        s_data_options.use_hw_wrapped_key =
+            GetEntryForMountPoint(&fstab_default, DATA_MNT_POINT)->fs_mgr_flags.wrapped_key;
+    }
+    return true;
+}'''
+        new_fn = '''static bool init_data_file_encryption_options() {
+    if (fstab_default.empty()) {
+        if (!ReadDefaultFstab(&fstab_default)) {
+            printf("init_data_file_encryption_options: failed to read default fstab\\n");
+            PLOG(ERROR) << "Failed to open default fstab";
+            return false;
+        }
+    }
+    auto entry = GetEntryForMountPoint(&fstab_default, DATA_MNT_POINT);
+    if (entry == nullptr) {
+        printf("init_data_file_encryption_options: no /data entry\\n");
+        LOG(ERROR) << "No mount point entry for " << DATA_MNT_POINT;
+        return false;
+    }
+    printf("init_data_file_encryption_options: '%s'\\n", entry->encryption_options.c_str());
+    if (!ParseOptions(entry->encryption_options, &s_data_options)) {
+        printf("init_data_file_encryption_options: ParseOptions failed for '%s'\\n",
+               entry->encryption_options.c_str());
+        LOG(ERROR) << "Unable to parse encryption options for " << DATA_MNT_POINT << ": "
+                   << entry->encryption_options;
+        return false;
+    }
+    printf("init_data_file_encryption_options: version=%d flags=0x%x\\n",
+           s_data_options.version, s_data_options.flags);
+    if ((s_data_options.flags & FSCRYPT_POLICY_FLAG_IV_INO_LBLK_32) &&
+        !DoesHardwareSupportOnly32DunBits(entry->blk_device)) {
+        // whyred: allow emmc_optimized; the installed ROM created /data with this flag.
+        printf("init_data_file_encryption_options: allowing emmc_optimized after DUN check\\n");
+        LOG(WARNING) << "Allowing emmc_optimized on hardware not reporting a 32-bit DUN limit";
+    }
+    if (s_data_options.version == 1 || !retry) {
+        s_data_options.use_hw_wrapped_key =
+            GetEntryForMountPoint(&fstab_default, DATA_MNT_POINT)->fs_mgr_flags.wrapped_key;
+    }
+    printf("init_data_file_encryption_options: wrappedkey=%d\\n", s_data_options.use_hw_wrapped_key);
+    return true;
+}'''
+        if old_fn not in src:
+            raise RuntimeError("Anchor not found in FsCrypt.cpp: init_data_file_encryption_options")
+        src = src.replace(old_fn, new_fn, 1)
+        fsc.write_text(src, encoding="utf-8")
+        print("Patched system/vold/FsCrypt.cpp (emmc_optimized bypass + DE option logging)")
+
+    src = fsc.read_text(encoding="utf-8")
+    replacements = [
+        (
+            "    if (!init_data_file_encryption_options()) return false;",
+            '    if (!init_data_file_encryption_options()) {\n'
+            '        printf("fscrypt_initialize_systemwide_keys: init_data_file_encryption_options failed\\n");\n'
+            "        return false;\n"
+            "    }",
+        ),
+        (
+            "    if (!get_volume_file_encryption_options(&options)) return false;",
+            '    if (!get_volume_file_encryption_options(&options)) {\n'
+            '        printf("fscrypt_initialize_systemwide_keys: get_volume_file_encryption_options failed\\n");\n'
+            "        return false;\n"
+            "    }",
+        ),
+        (
+            "    if (!retrieveOrGenerateKey(device_key_path, device_key_temp, kEmptyAuthentication,\n"
+            "                               makeGen(s_data_options), &device_key))\n"
+            "        return false;",
+            '    if (!retrieveOrGenerateKey(device_key_path, device_key_temp, kEmptyAuthentication,\n'
+            "                               makeGen(s_data_options), &device_key)) {\n"
+            '        printf("fscrypt_initialize_systemwide_keys: retrieveOrGenerateKey failed\\n");\n'
+            "        return false;\n"
+            "    }",
+        ),
+        (
+            "    if (!install_storage_key(DATA_MNT_POINT, s_data_options, device_key, &s_device_policy)) {\n"
+            "        if (retry) {\n"
+            '            printf("Trying %s wrappedkey\\n", options.use_hw_wrapped_key ? "without" : "with");\n'
+            "            GetEntryForMountPoint(&fstab_default, DATA_MNT_POINT)->fs_mgr_flags.wrapped_key =\n"
+            "                options.use_hw_wrapped_key = !options.use_hw_wrapped_key;\n"
+            "            retry = false;\n"
+            "            goto install;\n"
+            "        }\n"
+            "        return false;\n"
+            "    }",
+            "    if (!install_storage_key(DATA_MNT_POINT, s_data_options, device_key, &s_device_policy)) {\n"
+            '        printf("fscrypt_initialize_systemwide_keys: install_storage_key failed (wrappedkey=%d)\\n",\n'
+            "               options.use_hw_wrapped_key);\n"
+            "        if (retry) {\n"
+            '            printf("Trying %s wrappedkey\\n", options.use_hw_wrapped_key ? "without" : "with");\n'
+            "            GetEntryForMountPoint(&fstab_default, DATA_MNT_POINT)->fs_mgr_flags.wrapped_key =\n"
+            "                options.use_hw_wrapped_key = !options.use_hw_wrapped_key;\n"
+            "            retry = false;\n"
+            "            goto install;\n"
+            "        }\n"
+            '        printf("fscrypt_initialize_systemwide_keys: install_storage_key failed after retry\\n");\n'
+            "        return false;\n"
+            "    }",
+        ),
+        (
+            "    if (!OptionsToString(s_device_policy.options, &options_string)) {",
+            '    if (!OptionsToString(s_device_policy.options, &options_string)) {\n'
+            '        printf("fscrypt_initialize_systemwide_keys: OptionsToString failed\\n");',
+        ),
+        (
+            "    if (!android::vold::writeStringToFile(options_string, options_filename)) return false;",
+            "    if (!android::vold::writeStringToFile(options_string, options_filename)) {\n"
+            '        printf("fscrypt_initialize_systemwide_keys: writeStringToFile(options) failed\\n");\n'
+            "        return false;\n"
+            "    }",
+        ),
+        (
+            "    if (!android::vold::writeStringToFile(s_device_policy.key_raw_ref, ref_filename)) return false;",
+            "    if (!android::vold::writeStringToFile(s_device_policy.key_raw_ref, ref_filename)) {\n"
+            '        printf("fscrypt_initialize_systemwide_keys: writeStringToFile(ref) failed\\n");\n'
+            "        return false;\n"
+            "    }",
+        ),
+        (
+            "    if (!generateStorageKey(makeGen(s_data_options), &per_boot_key)) return false;",
+            "    if (!generateStorageKey(makeGen(s_data_options), &per_boot_key)) {\n"
+            '        printf("fscrypt_initialize_systemwide_keys: per-boot generateStorageKey failed\\n");\n'
+            "        return false;\n"
+            "    }",
+        ),
+    ]
+    if "fscrypt_initialize_systemwide_keys: init_data_file_encryption_options failed" not in src:
+        for old, new in replacements:
+            if old in src:
+                src = src.replace(old, new, 1)
+            else:
+                print(f"WARN: FsCrypt.cpp logging anchor not found: {old[:60]!r}")
+        fsc.write_text(src, encoding="utf-8")
+    else:
+        print("Already patched: FsCrypt.cpp DE-key logging")
+
+    ku = build_dir / "system/vold/KeyUtil.cpp"
+    if not ku.is_file():
+        raise RuntimeError(f"Missing {ku}")
+    ksrc = ku.read_text(encoding="utf-8")
+    if "retrieveOrGenerateKey: retrieveKey failed" not in ksrc:
+        old = '''    if (pathExists(key_path)) {
+        LOG(INFO) << "Key exists, using: " << key_path;
+        if (!retrieveKey(key_path, key_authentication, key)) return false;
+    } else {'''
+        new = '''    if (pathExists(key_path)) {
+        LOG(INFO) << "Key exists, using: " << key_path;
+        printf("retrieveOrGenerateKey: key exists %s\\n", key_path.c_str());
+        if (!retrieveKey(key_path, key_authentication, key)) {
+            printf("retrieveOrGenerateKey: retrieveKey failed %s\\n", key_path.c_str());
+            return false;
+        }
+    } else {'''
+        if old not in ksrc:
+            raise RuntimeError("Anchor not found in KeyUtil.cpp: retrieveOrGenerateKey")
+        ku.write_text(ksrc.replace(old, new, 1), encoding="utf-8")
+        print("Patched system/vold/KeyUtil.cpp (retrieveKey failure logging)")
+
+
 def main() -> None:
     if len(sys.argv) != 2:
         raise SystemExit(f"Usage: {sys.argv[0]} <BUILD_DIR>")
@@ -551,6 +744,7 @@ def main() -> None:
     patch_lockscreen_swipe_and_gestures(build_dir)
     patch_fbe_decryption(build_dir)
     patch_decrypt_service_wait(build_dir)
+    patch_fbe_dun_and_logging(build_dir)
 
 
 if __name__ == "__main__":
