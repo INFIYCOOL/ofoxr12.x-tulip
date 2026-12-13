@@ -60,13 +60,13 @@ def patch_partition_safety_and_cust(build_dir: pathlib.Path) -> None:
         raise RuntimeError(f"Missing {part_cpp}")
 
     src = part_cpp.read_text(encoding="utf-8")
-    if "Is_Protected_Tulip_Partition" in src:
+    if "Is_Protected_Whyred_Partition" in src:
         print("Already patched: partition.cpp critical partition guard")
         return
 
     helper_anchor = "bool TWPartition::Process_Fstab_Line(const char *fstab_line, bool Display_Error, std::map<string, Flags_Map> *twrp_flags) {\n"
     helper_code = (
-        "static bool Is_Protected_Tulip_Partition(const std::string& mp) {\n"
+        "static bool Is_Protected_Whyred_Partition(const std::string& mp) {\n"
         "\tstatic const char* const kProtected[] = {\n"
         '\t\t"/modem", "/persist", "/persist_image", "/efs1", "/efs2",\n'
         '\t\t"/efsc", "/efsg", "/firmware", "/bluetooth", "/dsp",\n'
@@ -84,7 +84,7 @@ def patch_partition_safety_and_cust(build_dir: pathlib.Path) -> None:
 
     end_anchor = '\tif (Mount_Point == "/persist" && Can_Be_Mounted) {'
     flag_lock = (
-        "\tif (Is_Protected_Tulip_Partition(Mount_Point)) {\n"
+        "\tif (Is_Protected_Whyred_Partition(Mount_Point)) {\n"
         "\t\tCan_Be_Wiped = false;\n"
         "\t\tWipe_Available_in_GUI = false;\n"
         "\t\tWipe_During_Factory_Reset = false;\n"
@@ -110,7 +110,7 @@ def patch_partition_safety_and_cust(build_dir: pathlib.Path) -> None:
         "\tbool wiped = false, update_crypt = false, recreate_media = true;\n"
         "\tint check;\n"
         "\n"
-        "\tif (Is_Protected_Tulip_Partition(Mount_Point) || !Can_Be_Wiped) {\n"
+        "\tif (Is_Protected_Whyred_Partition(Mount_Point) || !Can_Be_Wiped) {\n"
         '\t\tLOGERR("Blocked wipe attempt on protected partition: %s\\n", Mount_Point.c_str());\n'
         '\t\tgui_msg(Msg(msg::kError, "cannot_wipe=Partition {1} cannot be wiped.")(Display_Name));\n'
         "\t\treturn false;\n"
@@ -136,7 +136,7 @@ def patch_partition_safety_and_cust(build_dir: pathlib.Path) -> None:
     repair_anchor = "bool TWPartition::Repair() {\n\tstring command;\n"
     repair_guard = (
         "bool TWPartition::Repair() {\n\tstring command;\n\n"
-        "\tif (Is_Protected_Tulip_Partition(Mount_Point)) {\n"
+        "\tif (Is_Protected_Whyred_Partition(Mount_Point)) {\n"
         '\t\tLOGERR("Blocked repair attempt on protected partition: %s\\n", Mount_Point.c_str());\n'
         '\t\tgui_msg(Msg(msg::kError, "unable_repair=Unable to repair {1}.")(Display_Name));\n'
         "\t\treturn false;\n"
@@ -149,7 +149,7 @@ def patch_partition_safety_and_cust(build_dir: pathlib.Path) -> None:
     resize_anchor = "bool TWPartition::Resize() {\n\tstring command;\n"
     resize_guard = (
         "bool TWPartition::Resize() {\n\tstring command;\n\n"
-        "\tif (Is_Protected_Tulip_Partition(Mount_Point)) {\n"
+        "\tif (Is_Protected_Whyred_Partition(Mount_Point)) {\n"
         '\t\tLOGERR("Blocked resize attempt on protected partition: %s\\n", Mount_Point.c_str());\n'
         '\t\tgui_msg(Msg(msg::kError, "cannot_resize=Cannot resize {1}.")(Display_Name));\n'
         "\t\treturn false;\n"
@@ -172,7 +172,7 @@ def patch_mtp_device_info(build_dir: pathlib.Path) -> None:
     old_mfg = 'property_get("ro.build.product", property, "unknown manufacturer");'
     new_mfg = 'property_get("ro.product.manufacturer", property, "Xiaomi");'
     old_mdl = 'property_get("ro.product.model", property, "unknown model");'
-    new_mdl = 'property_get("ro.product.model", property, "Redmi Note 6 Pro");'
+    new_mdl = 'property_get("ro.product.model", property, "Redmi Note 5 Pro");'
 
     if old_mfg not in src:
         if new_mfg in src:
@@ -182,23 +182,10 @@ def patch_mtp_device_info(build_dir: pathlib.Path) -> None:
 
     src = src.replace(old_mfg, new_mfg, 1).replace(old_mdl, new_mdl, 1)
     mtp_cpp.write_text(src, encoding="utf-8")
-    print("Patched bootable/recovery/mtp/ffs/mtp_MtpServer.cpp (Manufacturer=Xiaomi, Model=Redmi Note 6 Pro)")
+    print("Patched bootable/recovery/mtp/ffs/mtp_MtpServer.cpp (Manufacturer=Xiaomi, Model=Redmi Note 5 Pro)")
 
 
-def patch_maintainer_avatar_and_credits(build_dir: pathlib.Path) -> None:
-    avatar_src = build_dir / "device/xiaomi/tulip/assets/branding/maintainer.png"
-    # Note: rsync in workflow excludes 'assets', so CI also checks device_tree path directly
-    ci_avatar_src = build_dir.parent / "device_tree/assets/branding/maintainer.png"
-    src_file = avatar_src if avatar_src.is_file() else ci_avatar_src
-    if not src_file.is_file():
-        raise RuntimeError(f"Missing maintainer avatar PNG ({avatar_src} or {ci_avatar_src})")
-
-    avatar_dst = build_dir / "bootable/recovery/gui/theme/portrait_hdpi/images/Default/About/maintainer.png"
-    if not avatar_dst.parent.is_dir():
-        raise RuntimeError(f"Missing About image dir: {avatar_dst.parent}")
-    shutil.copyfile(src_file, avatar_dst)
-    print(f"Installed maintainer avatar {src_file.name} -> {avatar_dst}")
-
+def patch_about_credits(build_dir: pathlib.Path) -> None:
     credits_candidates = [
         p
         for root in (build_dir / "bootable/recovery", build_dir / "vendor/recovery")
@@ -210,27 +197,24 @@ def patch_maintainer_avatar_and_credits(build_dir: pathlib.Path) -> None:
         print("Warning: credits.txt not found under bootable/recovery or vendor/recovery")
     for credits_txt in credits_candidates:
         orig = credits_txt.read_text(encoding="utf-8", errors="ignore")
-        marker = "ORANGEFOX RECOVERY R12.0  [TULIP]"
+        marker = "ORANGEFOX RECOVERY R12.0 [WHYRED]"
         if marker not in orig:
             header = (
                 "======================================\n"
-                "  ORANGEFOX RECOVERY R12.0 [TULIP]\n"
-                "  Xiaomi Redmi Note 6 Pro (SDM636)\n"
+                "  ORANGEFOX RECOVERY R12.0 [WHYRED]\n"
+                "  Xiaomi Redmi Note 5 Pro (SDM636)\n"
                 "======================================\n\n"
-                "[ MAINTAINER & REPOSITORY ]\n"
-                "  Maintainer : Skylake159\n"
-                "  GitHub     : github.com/Vektor010\n"
-                "  Project    : OrangeFox-tulip-R12\n"
-                "  Channel    : t.me/nexcorepc\n\n"
-                "[ BUILD HIGHLIGHTS ]\n"
-                "  * A17 Kernel 4.19.325 (E7T DTB)\n"
-                "  * FBEv2 Decryption (A17 + legacy)\n"
-                "  * Dynamic Partitions & fastbootd\n"
-                "  * Safe /cust, /modem & /persist\n\n"
+                "[ MAINTAINER ]\n"
+                "  INFIYCOOL\n\n"
+                "[ BASED ON ]\n"
+                "  OrangeFox-tulip-R12 by Skylake159\n"
+                "  github.com/Vektor010\n\n"
+                "[ KERNEL ]\n"
+                "  San 4.19.325 v1.3 (whyred)\n\n"
                 "======================================\n\n"
             )
             credits_txt.write_text(header + orig, encoding="utf-8")
-            print(f"Prepended Skylake159 maintainer info to {credits_txt}")
+            print(f"Prepended whyred credits to {credits_txt}")
 
     theme_dir = build_dir / "bootable/recovery/gui/theme/portrait_hdpi"
     images_xml = theme_dir / "resources/images.xml"
@@ -339,25 +323,14 @@ def patch_lockscreen_swipe_and_gestures(build_dir: pathlib.Path) -> None:
     print("Patched vars.xml & anywhere.xml (unlock_gest_y=-240, h=240, sense=160)")
 
 
-def patch_fbe_decryption_tulip(build_dir: pathlib.Path) -> None:
-    """Port tulip FBEv2 decryption patches (mapper prepdecrypt, DE key reload, SQLite snapshot) to fox_16.0."""
+def patch_fbe_decryption(build_dir: pathlib.Path) -> None:
+    """Port the upstream tulip FBEv2 decryption patches (mapper prepdecrypt, DE key reload, SQLite snapshot) to fox_16.0."""
     # 1. device/qcom/twrp-common/crypto/system/bin/prepdecrypt.sh
     prep = build_dir / "device/qcom/twrp-common/crypto/system/bin/prepdecrypt.sh"
     if not prep.is_file():
         raise RuntimeError(f"Missing {prep}")
     psrc = prep.read_text(encoding="utf-8")
     if "prepdecrypt.use_mapper" not in psrc:
-        old_boot_chk = '\tcheck_fastboot_boot\n'
-        new_boot_chk = (
-            '\tcheck_fastboot_boot\n\n'
-            '\t# Align Keymaster runtime props with recovery.img header (17.0.0 / 2026-12-01, 0x220001ac)\n'
-            '\tosver="17"\n'
-            '\tpatchlevel="2026-12-01"\n'
-            '\t$setprop_bin "ro.build.version.release" "$osver"\n'
-            '\tsed -i "s/ro.build.version.release=.*/ro.build.version.release=$osver/g" "/$DEFAULTPROP"\n'
-            '\t$setprop_bin "ro.build.version.security_patch" "$patchlevel"\n'
-            '\tsed -i "s/ro.build.version.security_patch=.*/ro.build.version.security_patch=$patchlevel/g" "/$DEFAULTPROP"\n'
-        )
         old_sys = '\t\tTEMPSYS=/s\n\t\tsyspath="/dev/block/bootdevice/by-name/system$suffix"'
         new_sys = (
             "\t\tTEMPSYS=/s\n"
@@ -371,49 +344,16 @@ def patch_fbe_decryption_tulip(build_dir: pathlib.Path) -> None:
         new_ven = '\t\t\tTEMPVEN=/v\n\t\t\tvenpath="$partition_dir/vendor$suffix"'
         old_bug = 'if ! [ "$venpatchlevel" = "venpatchlevel_device" ]; then'
         new_bug = 'if ! [ "$venpatchlevel" = "$venpatchlevel_device" ]; then'
-        old_osv = (
-            '\t\t\t\tlog_print 2 "Current OS Version: $osver"\n'
-            '\t\t\t\tosver=$(grep -i -m 1 \'ro.build.version.release=\' "$TEMPSYS/$BUILDPROP"  | cut -f2 -d\'=\' -s)'
-        )
-        new_osv = (
-            '\t\t\t\tlog_print 2 "Current OS Version: $osver"\n'
-            '\t\t\t\tosver_cur="$osver"\n'
-            '\t\t\t\tosver=$(grep -i -m 1 \'ro.build.version.release=\' "$TEMPSYS/$BUILDPROP"  | cut -f2 -d\'=\' -s)\n'
-            '\t\t\t\tif [ -n "$osver" ] && [ -n "$osver_cur" ] && [ "${osver%%.*}" -ne "${osver_cur%%.*}" ] 2>/dev/null; then\n'
-            '\t\t\t\t\tlog_print 2 "Keeping recovery OS Version ($osver_cur != $osver) to match recovery header for Keymaster compatibility."\n'
-            '\t\t\t\t\tosver="$osver_cur"\n'
-            '\t\t\t\tfi'
-        )
-        old_pl = (
-            '\t\t\t\tlog_print 2 "Current Security Patch Level: $patchlevel"\n'
-            '\t\t\t\tpatchlevel=$(grep -i -m 1 \'ro.build.version.security_patch=\' "$TEMPSYS/$BUILDPROP"  | cut -f2 -d\'=\' -s)'
-        )
-        new_pl = (
-            '\t\t\t\tlog_print 2 "Current Security Patch Level: $patchlevel"\n'
-            '\t\t\t\tpatchlevel_cur="$patchlevel"\n'
-            '\t\t\t\tpatchlevel=$(grep -i -m 1 \'ro.build.version.security_patch=\' "$TEMPSYS/$BUILDPROP"  | cut -f2 -d\'=\' -s)\n'
-            '\t\t\t\tif [ -n "$patchlevel" ] && [ -n "$patchlevel_cur" ]; then\n'
-            '\t\t\t\t\tpl_rom_num=$(echo "$patchlevel" | sed \'s/-//g\')\n'
-            '\t\t\t\t\tpl_cur_num=$(echo "$patchlevel_cur" | sed \'s/-//g\')\n'
-            '\t\t\t\t\tif [ "$pl_rom_num" -ne "$pl_cur_num" ] 2>/dev/null; then\n'
-            '\t\t\t\t\t\tlog_print 2 "Keeping recovery Security Patch Level ($patchlevel_cur != $patchlevel) to match recovery header for Keymaster compatibility."\n'
-            '\t\t\t\t\t\tpatchlevel="$patchlevel_cur"\n'
-            '\t\t\t\t\tfi\n'
-            '\t\t\t\tfi'
-        )
-        for a in (old_boot_chk, old_sys, old_ven, old_bug, old_osv, old_pl):
+        for a in (old_sys, old_ven, old_bug):
             if a not in psrc:
                 raise RuntimeError(f"Anchor not found in prepdecrypt.sh: {a!r}")
         psrc = (
-            psrc.replace(old_boot_chk, new_boot_chk, 1)
-            .replace(old_sys, new_sys, 1)
+            psrc.replace(old_sys, new_sys, 1)
             .replace(old_ven, new_ven, 1)
             .replace(old_bug, new_bug, 1)
-            .replace(old_osv, new_osv, 1)
-            .replace(old_pl, new_pl, 1)
         )
         prep.write_text(psrc, encoding="utf-8")
-        print("Patched device/qcom/twrp-common/.../prepdecrypt.sh (use_mapper + 17/2026-12-01 lock)")
+        print("Patched device/qcom/twrp-common/.../prepdecrypt.sh (use_mapper + vendor patch level comparison)")
 
     # 2. bootable/recovery/twrp.cpp (skip premature copySqliteDb before DE keys are reloaded)
     twrp_cpp = build_dir / "bootable/recovery/twrp.cpp"
@@ -579,9 +519,9 @@ def main() -> None:
     patch_black_orange_theme(build_dir)
     patch_partition_safety_and_cust(build_dir)
     patch_mtp_device_info(build_dir)
-    patch_maintainer_avatar_and_credits(build_dir)
+    patch_about_credits(build_dir)
     patch_lockscreen_swipe_and_gestures(build_dir)
-    patch_fbe_decryption_tulip(build_dir)
+    patch_fbe_decryption(build_dir)
 
 
 if __name__ == "__main__":

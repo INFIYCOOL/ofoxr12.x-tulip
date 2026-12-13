@@ -1,4 +1,4 @@
-name: Build OrangeFox R12.0 (tulip)
+name: Build OrangeFox R12.0 (whyred)
 
 on:
   workflow_dispatch:
@@ -10,8 +10,6 @@ on:
         type: choice
         options:
           - fox_16.0
-          - "14.1"
-          - "12.1"
       build_type:
         description: "FOX_BUILD_TYPE"
         required: true
@@ -21,14 +19,14 @@ on:
           - Unofficial
           - Beta
       skip_fbe_decryption:
-        description: "Skip FBE decryption wall (OF_SKIP_FBE_DECRYPTION=1)"
-        required: true
-        default: false
-        type: boolean
-      create_release:
-        description: "Publish recovery image & zip to GitHub Releases"
+        description: "Skip FBE decryption (use this for the first boot test)"
         required: true
         default: true
+        type: boolean
+      create_release:
+        description: "Publish recovery image & zip as a GitHub pre-release"
+        required: true
+        default: false
         type: boolean
 
 permissions:
@@ -36,12 +34,12 @@ permissions:
   actions: write
 
 concurrency:
-  group: orangefox-tulip-${{ github.ref }}
+  group: orangefox-whyred-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   build:
-    name: Build OrangeFox (${{ inputs.manifest_branch }}) for tulip
+    name: Build OrangeFox (${{ inputs.manifest_branch }}) for whyred
     runs-on: ubuntu-22.04
     timeout-minutes: 350
 
@@ -58,7 +56,7 @@ jobs:
           remove-codeql: "true"
           remove-docker-images: "true"
 
-      - name: Checkout tulip device tree
+      - name: Checkout whyred device tree
         uses: actions/checkout@v4
         with:
           path: device_tree
@@ -127,18 +125,18 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ github.workspace }}/ccache
-          key: ofox-${{ inputs.manifest_branch }}-tulip-ccache-${{ github.run_id }}
+          key: ofox-${{ inputs.manifest_branch }}-whyred-ccache-${{ github.run_id }}
           restore-keys: |
-            ofox-${{ inputs.manifest_branch }}-tulip-ccache-
+            ofox-${{ inputs.manifest_branch }}-whyred-ccache-
 
       - name: Restore Go build cache (GOCACHE)
         id: gocache_restore
         uses: actions/cache/restore@v4
         with:
           path: ${{ github.workspace }}/gocache
-          key: ofox-${{ inputs.manifest_branch }}-tulip-gocache-${{ github.run_id }}
+          key: ofox-${{ inputs.manifest_branch }}-whyred-gocache-${{ github.run_id }}
           restore-keys: |
-            ofox-${{ inputs.manifest_branch }}-tulip-gocache-
+            ofox-${{ inputs.manifest_branch }}-whyred-gocache-
 
       - name: Log restored cache state
         shell: bash
@@ -177,46 +175,23 @@ jobs:
           rm -rf "${BUILD_DIR}/.repo"
           df -h "${BUILD_DIR}"
 
-      - name: Stage tulip device tree, A17 kernel & QTI crypto blobs
+      - name: Stage whyred device tree, kernel & QTI crypto blobs
         shell: bash
         run: |
           set -euo pipefail
           BUILD_DIR="${GITHUB_WORKSPACE}/ofox"
-          T="${BUILD_DIR}/device/xiaomi/tulip"
+          T="${BUILD_DIR}/device/xiaomi/whyred"
 
           rm -rf "${T}"
           mkdir -p "${T}/prebuilt" "${T}/recovery"
 
-          # Copy self-contained tulip tree (A17 kernel, QTI keymaster/gatekeeper/qseecomd, USB FunctionFS, fstab, twrp.flags)
+          # Copy the self-contained whyred tree (QTI keymaster/gatekeeper/qseecomd, USB FunctionFS, fstab, twrp.flags)
           rsync -a --exclude='.git' --exclude='.github' --exclude='ci' --exclude='assets' --exclude='README*' \
             "${GITHUB_WORKSPACE}/device_tree/" "${T}/"
           chmod 0755 "${T}/recovery/root/system/bin/"* || true
 
-          test -s "${T}/prebuilt/Image.gz-dtb"
-          python3 "${GITHUB_WORKSPACE}/device_tree/ci/trim_dtb.py" "${T}/prebuilt/Image.gz-dtb" 345
-          sha256sum "${GITHUB_WORKSPACE}/device_tree/prebuilt/Image.gz-dtb" "${T}/prebuilt/Image.gz-dtb"
-          SRC_K_SHA=$(sha256sum "${GITHUB_WORKSPACE}/device_tree/prebuilt/Image.gz-dtb" | awk '{print $1}')
-          STG_K_SHA=$(sha256sum "${T}/prebuilt/Image.gz-dtb" | awk '{print $1}')
-          if [ "${SRC_K_SHA}" != "${STG_K_SHA}" ]; then
-            echo "::error::Staged kernel SHA-256 mismatch against repo A17 kernel!"
-            exit 1
-          fi
-          python3 -c '
-          import re, sys, zlib
-          data = open(sys.argv[1], "rb").read()
-          idx = data.find(b"\x1f\x8b\x08")
-          dec_obj = zlib.decompressobj(31)
-          dec = dec_obj.decompress(data[idx:])
-          tail = dec_obj.unused_data
-          m = re.search(rb"Linux version [0-9]+\.[0-9]+[^\x00\n]+", dec)
-          ver = m.group(0).decode("ascii", "replace") if m else "unknown"
-          dtb_count = tail.count(b"\xd0\x0d\xfe\xed")
-          print(f"Staged A17 Kernel ({len(data)} bytes, {dtb_count} DTB): {ver}")
-          if b"4.19.325-cip136-st20-SouthWest-NG-0.23.0" not in dec:
-              raise SystemExit("ERROR: Expected exact A17 kernel version string missing!")
-          if dtb_count != 1 or b"E7T" not in tail:
-              raise SystemExit(f"ERROR: Expected single tulip E7T DTB in staged kernel (got count={dtb_count})!")
-          ' "${T}/prebuilt/Image.gz-dtb"
+          bash "${T}/scripts/fetch-kernel.sh"
+
           python3 "${GITHUB_WORKSPACE}/device_tree/ci/apply_ci_patches.py" "${BUILD_DIR}"
 
           ls -lh "${T}/prebuilt/Image.gz-dtb" "${T}/recovery/root/system/etc/twrp.flags"
@@ -230,7 +205,7 @@ jobs:
         run: |
           set -o pipefail
           BUILD_DIR="${GITHUB_WORKSPACE}/ofox"
-          T="${BUILD_DIR}/device/xiaomi/tulip"
+          T="${BUILD_DIR}/device/xiaomi/whyred"
           mkdir -p "${GITHUB_WORKSPACE}/tmp" "${GITHUB_WORKSPACE}/ccache" "${GITHUB_WORKSPACE}/gocache" "${GITHUB_WORKSPACE}/xdg"
 
           export TMPDIR="${GITHUB_WORKSPACE}/tmp"
@@ -263,10 +238,9 @@ jobs:
           ccache -s
           du -sh "${CCACHE_DIR}" "${GOCACHE}" 2>/dev/null || true
 
-          export FOX_BUILD_DEVICE="tulip"
+          export FOX_BUILD_DEVICE="whyred"
           export FOX_BUILD_TYPE="${BUILD_TYPE}"
-          export OF_MAINTAINER="Skylake159"
-          export FOX_NO_BLANK_DT2W="1"
+          export OF_MAINTAINER="INFIYCOOL"
 
           if [ "${SKIP_FBE}" = "true" ]; then
             export OF_SKIP_FBE_DECRYPTION=1
@@ -281,7 +255,7 @@ jobs:
           cd "${BUILD_DIR}"
           set +u
           source build/envsetup.sh
-          lunch twrp_tulip-bp2a-eng || lunch twrp_tulip-eng
+          lunch twrp_whyred-bp2a-eng || lunch twrp_whyred-eng
           set -u
 
           echo "TARGET_PRODUCT=${TARGET_PRODUCT:-unset}"
@@ -297,7 +271,7 @@ jobs:
           if [ "${RC}" -ne 0 ] && grep -q "could not make way for new symlink" "${LOG}"; then
             echo "Retrying after removing clashing root partition symlinks..."
             for d in vendor odm product system_ext; do
-              [ -L "out/target/product/tulip/root/${d}" ] && rm -f "out/target/product/tulip/root/${d}"
+              [ -L "out/target/product/whyred/root/${d}" ] && rm -f "out/target/product/whyred/root/${d}"
             done
             mka -j"${JOBS}" adbd recoveryimage 2>&1 | tee -a "${LOG}"
             RC=${PIPESTATUS[0]}
@@ -316,7 +290,7 @@ jobs:
             echo "- Compile duration: \`${BUILD_SECS}s\`"
             echo "- Restored ccache key: \`${{ steps.ccache_restore.outputs.cache-matched-key || 'none' }}\`"
             echo "- Restored GOCACHE key: \`${{ steps.gocache_restore.outputs.cache-matched-key || 'none' }}\`"
-            echo "- New ccache key: \`ofox-${{ inputs.manifest_branch }}-tulip-ccache-${{ github.run_id }}\`"
+            echo "- New ccache key: \`ofox-${{ inputs.manifest_branch }}-whyred-ccache-${{ github.run_id }}\`"
             echo "- ccache size on disk: \`$(du -sh "${CCACHE_DIR}" | awk '{print $1}')\`"
             echo "- GOCACHE size on disk: \`$(du -sh "${GOCACHE}" | awk '{print $1}')\` (${GO_FILES} files)"
             echo '```text'
@@ -324,7 +298,7 @@ jobs:
             echo '```'
           } >> "${GITHUB_STEP_SUMMARY}" || true
 
-          OUT="out/target/product/tulip"
+          OUT="out/target/product/whyred"
           if [ -d "${OUT}/recovery/root" ]; then
             (
               set +e +o pipefail
@@ -343,7 +317,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          OUT="${GITHUB_WORKSPACE}/ofox/out/target/product/tulip"
+          OUT="${GITHUB_WORKSPACE}/ofox/out/target/product/whyred"
           ART="${GITHUB_WORKSPACE}/artifacts"
           mkdir -p "${ART}"
 
@@ -362,7 +336,7 @@ jobs:
           SIZE=$(stat -c%s "${MAIN_IMG}")
           echo "Built image: ${MAIN_IMG} (${SIZE} bytes)"
           if [ "${SIZE}" -gt 67108864 ]; then
-            echo "::error::Image exceeds tulip 64 MiB (67108864 bytes) recovery partition: ${SIZE} bytes"
+            echo "::error::Image exceeds the whyred 64 MiB (67108864 bytes) recovery partition: ${SIZE} bytes"
             exit 1
           fi
 
@@ -381,24 +355,24 @@ jobs:
           if os_ver != 0x220001ac:
               raise SystemExit(f"ERROR: Expected A17 boot header os_ver 0x220001ac (17.0.0/2026-12), got 0x{os_ver:08x}")
           if rsize > 34603008:
-              raise SystemExit(f"ERROR: compressed ramdisk {rsize} exceeds tulip safe 33 MiB boot limit (34603008)")
+              raise SystemExit(f"ERROR: compressed ramdisk {rsize} exceeds the safe 33 MiB boot limit (34603008)")
           if len(cmdline) >= 512:
               raise SystemExit(f"ERROR: cmdline length {len(cmdline)} reaches 512 byte header limit")
           packed_k = img[pagesize : pagesize + ksize]
           if hashlib.sha256(packed_k).hexdigest() != hashlib.sha256(staged_k).hexdigest():
-              raise SystemExit("ERROR: Final recovery.img kernel SHA-256 does NOT match staged A17 kernel!")
+              raise SystemExit("ERROR: Final recovery.img kernel SHA-256 does NOT match the staged kernel!")
           idx = packed_k.find(b"\x1f\x8b\x08")
           dec_obj = zlib.decompressobj(31)
           dec = dec_obj.decompress(packed_k[idx:])
           tail = dec_obj.unused_data
           m = re.search(rb"Linux version [0-9]+\.[0-9]+[^\x00\n]+", dec)
           ver = m.group(0).decode("ascii", "replace") if m else "unknown"
-          print(f"Verified packed A17 kernel in recovery.img: {ver}")
-          if b"4.19.325-cip136-st20-SouthWest-NG-0.23.0" not in dec:
-              raise SystemExit("ERROR: Expected A17 kernel version 4.19.325-cip136-st20-SouthWest-NG-0.23.0 missing in final image!")
-          if tail.count(b"\xd0\x0d\xfe\xed") != 1 or b"E7T" not in tail:
-              raise SystemExit("ERROR: Expected single tulip E7T DTB missing in final image!")
-          ' "${MAIN_IMG}" "${GITHUB_WORKSPACE}/ofox/device/xiaomi/tulip/prebuilt/Image.gz-dtb"
+          print(f"Verified packed kernel in recovery.img: {ver}")
+          if b"4.19.325-st21-San-Unofficial-Perf" not in dec:
+              raise SystemExit("ERROR: San v1.3 kernel version string missing in final image!")
+          if tail.count(b"\xd0\x0d\xfe\xed") != 1 or b"Whyred" not in tail:
+              raise SystemExit("ERROR: Expected a single whyred DTB in final image!")
+          ' "${MAIN_IMG}" "${GITHUB_WORKSPACE}/ofox/device/xiaomi/whyred/prebuilt/Image.gz-dtb"
 
           cp -p "${MAIN_IMG}" "${ART}/recovery.img"
           for f in "${ZIPS[@]}"; do
@@ -422,7 +396,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: ${{ github.workspace }}/ccache
-          key: ofox-${{ inputs.manifest_branch }}-tulip-ccache-${{ github.run_id }}
+          key: ofox-${{ inputs.manifest_branch }}-whyred-ccache-${{ github.run_id }}
 
       - name: Save updated Go build cache (GOCACHE)
         id: gocache_save
@@ -430,17 +404,17 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: ${{ github.workspace }}/gocache
-          key: ofox-${{ inputs.manifest_branch }}-tulip-gocache-${{ github.run_id }}
+          key: ofox-${{ inputs.manifest_branch }}-whyred-gocache-${{ github.run_id }}
 
       - name: Prune superseded caches safely (keep within 10 GiB limit)
         if: success() && steps.ccache_save.outcome == 'success' && steps.gocache_save.outcome == 'success'
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          NEW_CCACHE_KEY: ofox-${{ inputs.manifest_branch }}-tulip-ccache-${{ github.run_id }}
-          NEW_GOCACHE_KEY: ofox-${{ inputs.manifest_branch }}-tulip-gocache-${{ github.run_id }}
-          CCACHE_PREFIX: ofox-${{ inputs.manifest_branch }}-tulip-ccache-
-          GOCACHE_PREFIX: ofox-${{ inputs.manifest_branch }}-tulip-gocache-
+          NEW_CCACHE_KEY: ofox-${{ inputs.manifest_branch }}-whyred-ccache-${{ github.run_id }}
+          NEW_GOCACHE_KEY: ofox-${{ inputs.manifest_branch }}-whyred-gocache-${{ github.run_id }}
+          CCACHE_PREFIX: ofox-${{ inputs.manifest_branch }}-whyred-ccache-
+          GOCACHE_PREFIX: ofox-${{ inputs.manifest_branch }}-whyred-gocache-
         shell: bash
         run: |
           set -euo pipefail
@@ -487,7 +461,7 @@ jobs:
         if: failure() || cancelled()
         uses: actions/upload-artifact@v4
         with:
-          name: build-diagnostics-tulip-${{ github.run_number }}
+          name: build-diagnostics-whyred-${{ github.run_number }}
           path: |
             ${{ github.workspace }}/build.log
             ${{ github.workspace }}/ramdisk_sizes.txt
@@ -500,7 +474,7 @@ jobs:
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: OrangeFox-R12-tulip-${{ inputs.manifest_branch }}-b${{ github.run_number }}
+          name: OrangeFox-R12-whyred-${{ inputs.manifest_branch }}-b${{ github.run_number }}
           path: |
             ${{ github.workspace }}/artifacts/*
             ${{ github.workspace }}/build.log
@@ -512,33 +486,18 @@ jobs:
         if: success() && inputs.create_release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: R12.0-A17
-          name: OrangeFox R12.0 for Redmi Note 6 Pro (tulip) - Android 17 (FBEv2)
+          tag_name: R12.0-whyred-${{ github.run_number }}
+          name: OrangeFox R12.0 for Redmi Note 5 Pro (whyred) - build ${{ github.run_number }}
+          prerelease: true
           body: |
-            ## OrangeFox R12.0 Unofficial for Xiaomi Redmi Note 6 Pro (`tulip`) — FBEv2 Decryption Working!
+            Unofficial OrangeFox R12.0 for Xiaomi Redmi Note 5 Pro (`whyred`). **Built by CI, not boot-tested.**
 
-            - **Canonical Release URL:** [`releases/tag/R12.0-A17`](https://github.com/Vektor010/OrangeFox-tulip-R12/releases/tag/R12.0-A17)
-            - **Maintainer:** `Skylake159` ([`Vektor010`](https://github.com/Vektor010))
-            - **Repository:** [`Vektor010/OrangeFox-tulip-R12`](https://github.com/Vektor010/OrangeFox-tulip-R12)
-            - **Manifest:** `${{ inputs.manifest_branch }}` · **Build:** `#${{ github.run_number }}`
-            - **FBE Skip (`OF_SKIP_FBE_DECRYPTION`):** `${{ inputs.skip_fbe_decryption }}`
-            - **Image file:** `${{ steps.package.outputs.img_name }}` (`${{ steps.package.outputs.img_size }}` bytes / max `67108864`)
-            - **ZIP file:** `${{ steps.package.outputs.zip_name }}`
+            - Manifest: `${{ inputs.manifest_branch }}`
+            - Skip FBE decryption: `${{ inputs.skip_fbe_decryption }}`
+            - Image: `${{ steps.package.outputs.img_name }}` (`${{ steps.package.outputs.img_size }}` bytes)
+            - Needs a ROM with retrofit dynamic partitions.
+            - Kernel: San 4.19.325 v1.3, GPL-2.0 source at https://github.com/INFIYCOOL/android_kernel_xiaomi_sdm660_419/tree/v1.3
+            - Based on https://github.com/Vektor010/OrangeFox-tulip-R12
 
-            ### Highlights & FBEv2 Decryption Fixes
-            - **Working FBEv2 Decryption (Android 12–17):** Real QTI `qseecomd` + `keymaster@3.0` + `gatekeeper@1.0`, framework VINTF `manifest.xml` (eliminates splash hang), `prepdecrypt.sh` no-downgrade SPL guard, and Android 16/17 `vold` `Keystore2` snapshot + `fscrypt_reload_de_keys`
-            - **A17 Kernel:** Bundled live `4.19.325-cip136-st20-SouthWest-NG-0.23.0`, trimmed to single `E7T` `tulip` DTB
-            - **GSI & Dynamic Partitions:** `/system_image` & `/vendor_image` safely mapped to `/dev/block/mapper/*`, `TW_INCLUDE_FASTBOOTD := true` for resizing larger GSIs (`1.5–3.5 GB+`)
-            - **UI & Hardware:** Black (`#000000`) + Orange (`#ed6f02`), `Skylake159` avatar & `34px` Credits screen, visible Swipe-to-Unlock, `NVT-ts` wake fix, legacy battery `%`, `ffs.mtp` (`Xiaomi / Redmi Note 6 Pro`), `mq-deadline` 512 KB recovery I/O
-            - **Partition Safety:** Safe `/cust` unmap/wipe + source-level protection on `modem`, `persist`, `efs` and bootloader partitions
-            - **Checksums:** Included in `SHA256SUMS.txt`
-
-            ### Quick Flash / GSI Notes
-            - **Test recovery first:** `fastboot boot recovery.img`
-            - **Flash recovery permanently:** `fastboot flash recovery recovery.img` *(or flash the `.zip` in recovery)*
-            - **Flash GSI:** Use **Install Image → System Image** if `.img` fits current logical `/system` (`~1.33 GB`), or **Menu → Reboot → Fastboot (`fastbootd`)** → `fastboot flash system gsi.img` for larger `1.5–3.5 GB+` GSIs.
-
-            ---
-            **Community:**
-            [GitHub Repo](https://github.com/Vektor010/OrangeFox-tulip-R12) · [Telegram (`@nexcorepc`)](https://t.me/nexcorepc)
+            Test first with `fastboot boot recovery.img`, with `/data` backed up.
           files: ${{ github.workspace }}/artifacts/*
