@@ -1,0 +1,503 @@
+name: Build OrangeFox R12.0 (whyred)
+
+on:
+  workflow_dispatch:
+    inputs:
+      manifest_branch:
+        description: "OrangeFox Manifest branch"
+        required: true
+        default: "fox_16.0"
+        type: choice
+        options:
+          - fox_16.0
+      build_type:
+        description: "FOX_BUILD_TYPE"
+        required: true
+        default: "Unofficial"
+        type: choice
+        options:
+          - Unofficial
+          - Beta
+      skip_fbe_decryption:
+        description: "Skip FBE decryption (use this for the first boot test)"
+        required: true
+        default: true
+        type: boolean
+      create_release:
+        description: "Publish recovery image & zip as a GitHub pre-release"
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: orangefox-whyred-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build OrangeFox (${{ inputs.manifest_branch }}) for whyred
+    runs-on: ubuntu-22.04
+    timeout-minutes: 350
+
+    steps:
+      - name: Maximize runner build space
+        uses: easimon/maximize-build-space@master
+        with:
+          root-reserve-mb: 16384
+          temp-reserve-mb: 2048
+          swap-size-mb: 4096
+          remove-dotnet: "true"
+          remove-android: "true"
+          remove-haskell: "true"
+          remove-codeql: "true"
+          remove-docker-images: "true"
+
+      - name: Checkout whyred device tree
+        uses: actions/checkout@v4
+        with:
+          path: device_tree
+          fetch-depth: 1
+
+      - name: Check runner specs & install build dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo systemctl stop systemd-oomd 2>/dev/null || true
+          for p in $(pgrep -f 'Runner.Listener|Runner.Worker' || true); do
+            echo -900 | sudo tee "/proc/$p/oom_score_adj" >/dev/null 2>&1 || true
+          done
+
+          df -h
+          free -m
+          MEM_MB=$(free -m | awk '/^Mem:/{print $2}')
+          if [ "${MEM_MB}" -lt 12000 ]; then
+            echo "::error::Runner has ${MEM_MB} MB RAM. Make sure this repository is PUBLIC (private free runners only get 7 GB RAM)."
+            exit 1
+          fi
+
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+            aria2 bc bison build-essential ccache cpio curl flex \
+            g++-multilib gcc-multilib git git-lfs gnupg gperf jq \
+            lib32z1-dev libc6-dev-i386 libelf-dev libgl1-mesa-dev \
+            libssl-dev libx11-dev libxml2 libxml2-utils lz4 lzop \
+            ninja-build pngcrush python3 python-is-python3 rsync \
+            squashfs-tools unzip xsltproc zip zlib1g-dev zstd
+          for p in libncurses5 lib32ncurses5-dev earlyoom; do
+            sudo apt-get install -y -qq "$p" || echo "optional package $p skipped"
+          done
+          sudo apt-get clean
+
+          sudo curl -fsSL https://storage.googleapis.com/git-repo-downloads/repo -o /usr/local/bin/repo
+          sudo chmod 755 /usr/local/bin/repo
+          git config --global user.name "${{ github.actor }}"
+          git config --global user.email "${{ github.actor_id }}+${{ github.actor }}@users.noreply.github.com"
+          git config --global color.ui false
+
+      - name: Configure zram compressed swap & earlyoom
+        shell: bash
+        run: |
+          set +e
+          if sudo modprobe zram 2>/dev/null || { sudo apt-get install -y -qq "linux-modules-extra-$(uname -r)" >/dev/null 2>&1 && sudo modprobe zram; }; then
+            DEV=$(sudo zramctl --find --size 48G --algorithm zstd 2>/dev/null || sudo zramctl --find --size 48G --algorithm lz4 2>/dev/null)
+            if [ -n "${DEV}" ]; then
+              echo 10G | sudo tee "/sys/block/$(basename "${DEV}")/mem_limit" >/dev/null 2>&1 || true
+              sudo mkswap "${DEV}" >/dev/null && sudo swapon -p 100 "${DEV}"
+              sudo sysctl -w vm.swappiness=100 vm.page-cluster=0 >/dev/null 2>&1 || true
+              echo "Active zram swap on ${DEV}"
+            fi
+          fi
+          if command -v earlyoom >/dev/null 2>&1; then
+            sudo systemctl stop earlyoom 2>/dev/null || true
+            sudo nohup earlyoom -m 1 -s 100 -r 30 -p \
+              --prefer '^(soong_build|ckati|ninja)$' \
+              --avoid '^(Runner.Listener|Runner.Worker|provjobd.*|systemd|sshd|dockerd|containerd)$' \
+              > "${GITHUB_WORKSPACE}/earlyoom.log" 2>&1 &
+          fi
+          free -m
+
+      - name: Restore persistent ccache
+        id: ccache_restore
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ github.workspace }}/ccache
+          key: ofox-${{ inputs.manifest_branch }}-whyred-ccache-${{ github.run_id }}
+          restore-keys: |
+            ofox-${{ inputs.manifest_branch }}-whyred-ccache-
+
+      - name: Restore Go build cache (GOCACHE)
+        id: gocache_restore
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ github.workspace }}/gocache
+          key: ofox-${{ inputs.manifest_branch }}-whyred-gocache-${{ github.run_id }}
+          restore-keys: |
+            ofox-${{ inputs.manifest_branch }}-whyred-gocache-
+
+      - name: Log restored cache state
+        shell: bash
+        run: |
+          echo "ccache matched-key: ${{ steps.ccache_restore.outputs.cache-matched-key || 'none' }}"
+          echo "gocache matched-key: ${{ steps.gocache_restore.outputs.cache-matched-key || 'none' }}"
+          echo "ccache files: $(find "${GITHUB_WORKSPACE}/ccache" -type f 2>/dev/null | wc -l)"
+          echo "gocache files (pre-build): $(find "${GITHUB_WORKSPACE}/gocache" -type f 2>/dev/null | wc -l)"
+          du -sh "${GITHUB_WORKSPACE}/ccache" "${GITHUB_WORKSPACE}/gocache" 2>/dev/null || true
+
+      - name: Sync OrangeFox sources
+        env:
+          MANIFEST_BRANCH: ${{ inputs.manifest_branch }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          BUILD_DIR="${GITHUB_WORKSPACE}/ofox"
+          mkdir -p "${BUILD_DIR}"
+          cd "${BUILD_DIR}"
+
+          if [ "${MANIFEST_BRANCH}" = "fox_16.0" ]; then
+            repo init --depth=1 -u https://gitlab.com/OrangeFox/manifest.git -b fox_16.0
+            for attempt in 1 2 3; do
+              if repo sync -c --no-clone-bundle --no-tags --force-sync -j16; then break; fi
+              echo "repo sync attempt ${attempt} failed, retrying..."
+              [ "${attempt}" -eq 3 ] && exit 1
+              sleep 20
+            done
+          else
+            git clone https://gitlab.com/OrangeFox/sync.git -b master sync
+            sync/orangefox_sync.sh --branch "${MANIFEST_BRANCH}" --path "${BUILD_DIR}"
+            rm -rf sync
+          fi
+
+          # Free ~35+ GB before building while keeping all checked-out sources
+          rm -rf "${BUILD_DIR}/.repo"
+          df -h "${BUILD_DIR}"
+
+      - name: Stage whyred device tree, kernel & QTI crypto blobs
+        shell: bash
+        run: |
+          set -euo pipefail
+          BUILD_DIR="${GITHUB_WORKSPACE}/ofox"
+          T="${BUILD_DIR}/device/xiaomi/whyred"
+
+          rm -rf "${T}"
+          mkdir -p "${T}/prebuilt" "${T}/recovery"
+
+          # Copy the self-contained whyred tree (QTI keymaster/gatekeeper/qseecomd, USB FunctionFS, fstab, twrp.flags)
+          rsync -a --exclude='.git' --exclude='.github' --exclude='ci' --exclude='assets' --exclude='README*' \
+            "${GITHUB_WORKSPACE}/device_tree/" "${T}/"
+          chmod 0755 "${T}/recovery/root/system/bin/"* || true
+
+          bash "${T}/scripts/fetch-kernel.sh"
+
+          python3 "${GITHUB_WORKSPACE}/device_tree/ci/apply_ci_patches.py" "${BUILD_DIR}"
+
+          ls -lh "${T}/prebuilt/Image.gz-dtb" "${T}/recovery/root/system/etc/twrp.flags"
+
+      - name: Build OrangeFox recovery image
+        id: build_step
+        env:
+          BUILD_TYPE: ${{ inputs.build_type }}
+          SKIP_FBE: ${{ inputs.skip_fbe_decryption }}
+        shell: bash
+        run: |
+          set -o pipefail
+          BUILD_DIR="${GITHUB_WORKSPACE}/ofox"
+          T="${BUILD_DIR}/device/xiaomi/whyred"
+          mkdir -p "${GITHUB_WORKSPACE}/tmp" "${GITHUB_WORKSPACE}/ccache" "${GITHUB_WORKSPACE}/gocache" "${GITHUB_WORKSPACE}/xdg"
+
+          export TMPDIR="${GITHUB_WORKSPACE}/tmp"
+          export TEMP="${TMPDIR}"
+          export TMP="${TMPDIR}"
+          export GOCACHE="${GITHUB_WORKSPACE}/gocache"
+          export XDG_CACHE_HOME="${GITHUB_WORKSPACE}/xdg"
+          export USE_CCACHE=1
+          export CCACHE_EXEC="/usr/bin/ccache"
+          export CC_WRAPPER="/usr/bin/ccache"
+          export CXX_WRAPPER="/usr/bin/ccache"
+          export CCACHE_DIR="${GITHUB_WORKSPACE}/ccache"
+          export CCACHE_COMPILERCHECK="content"
+          export CCACHE_SLOPPINESS="time_macros,file_macro"
+          export CCACHE_BASEDIR="/"
+          export CCACHE_CPP2="true"
+          export _JAVA_OPTIONS="-Xmx4g"
+          export GOMEMLIMIT="13GiB"
+          export GOGC="50"
+          export GOMAXPROCS="4"
+          export LC_ALL="C.UTF-8"
+          export ALLOW_MISSING_DEPENDENCIES=true
+
+          ccache -M 6G
+          ccache -o compression=true
+          ccache -o compression_level=6
+          ccache -o compiler_check=content
+          ccache -z
+          echo "=== ccache restored state ==="
+          ccache -s
+          du -sh "${CCACHE_DIR}" "${GOCACHE}" 2>/dev/null || true
+
+          export FOX_BUILD_DEVICE="whyred"
+          export FOX_BUILD_TYPE="${BUILD_TYPE}"
+          export OF_MAINTAINER="INFIYCOOL"
+
+          if [ "${SKIP_FBE}" = "true" ]; then
+            export OF_SKIP_FBE_DECRYPTION=1
+            export FOX_VARIANT="F2FS-NoEnc"
+            echo "OF_SKIP_FBE_DECRYPTION := 1" > "${T}/ci_overrides.mk"
+          else
+            export OF_SKIP_FBE_DECRYPTION=0
+            export FOX_VARIANT="F2FS-FBEv2"
+            echo "OF_SKIP_FBE_DECRYPTION := 0" > "${T}/ci_overrides.mk"
+          fi
+
+          cd "${BUILD_DIR}"
+          set +u
+          source build/envsetup.sh
+          lunch twrp_whyred-bp2a-eng || lunch twrp_whyred-eng
+          set -u
+
+          echo "TARGET_PRODUCT=${TARGET_PRODUCT:-unset}"
+          JOBS=$(nproc)
+
+          LOG="${GITHUB_WORKSPACE}/build.log"
+          START_TS=$(date +%s)
+          set +e
+          mka -j"${JOBS}" adbd recoveryimage 2>&1 | tee "${LOG}"
+          RC=${PIPESTATUS[0]}
+
+          # Known Android 16 symlink vs real-dir recovery/root fallback
+          if [ "${RC}" -ne 0 ] && grep -q "could not make way for new symlink" "${LOG}"; then
+            echo "Retrying after removing clashing root partition symlinks..."
+            for d in vendor odm product system_ext; do
+              [ -L "out/target/product/whyred/root/${d}" ] && rm -f "out/target/product/whyred/root/${d}"
+            done
+            mka -j"${JOBS}" adbd recoveryimage 2>&1 | tee -a "${LOG}"
+            RC=${PIPESTATUS[0]}
+          fi
+          END_TS=$(date +%s)
+          BUILD_SECS=$((END_TS - START_TS))
+
+          echo "=== ccache & GOCACHE post-build statistics ==="
+          ccache -s | tee "${GITHUB_WORKSPACE}/ccache_stats.txt"
+          GO_FILES=$(find "${GOCACHE}" -type f 2>/dev/null | wc -l)
+          echo "GOCACHE files (post-build): ${GO_FILES}" | tee -a "${GITHUB_WORKSPACE}/ccache_stats.txt"
+          du -sh "${CCACHE_DIR}" "${GOCACHE}" 2>/dev/null | tee -a "${GITHUB_WORKSPACE}/ccache_stats.txt" || true
+          echo "Compile duration: ${BUILD_SECS}s" | tee -a "${GITHUB_WORKSPACE}/ccache_stats.txt"
+          {
+            echo "### Build & Cache Metrics"
+            echo "- Compile duration: \`${BUILD_SECS}s\`"
+            echo "- Restored ccache key: \`${{ steps.ccache_restore.outputs.cache-matched-key || 'none' }}\`"
+            echo "- Restored GOCACHE key: \`${{ steps.gocache_restore.outputs.cache-matched-key || 'none' }}\`"
+            echo "- New ccache key: \`ofox-${{ inputs.manifest_branch }}-whyred-ccache-${{ github.run_id }}\`"
+            echo "- ccache size on disk: \`$(du -sh "${CCACHE_DIR}" | awk '{print $1}')\`"
+            echo "- GOCACHE size on disk: \`$(du -sh "${GOCACHE}" | awk '{print $1}')\` (${GO_FILES} files)"
+            echo '```text'
+            cat "${GITHUB_WORKSPACE}/ccache_stats.txt"
+            echo '```'
+          } >> "${GITHUB_STEP_SUMMARY}" || true
+
+          OUT="out/target/product/whyred"
+          if [ -d "${OUT}/recovery/root" ]; then
+            (
+              set +e +o pipefail
+              cd "${OUT}/recovery/root"
+              echo "=== top dirs ==="; du -sh ./* 2>/dev/null | sort -rh | head -15 || true
+              echo "=== biggest files ==="; find . -type f -printf '%s %p\n' 2>/dev/null | sort -rn | head -35 | awk '{printf "%8.2f MB  %s\n", $1/1048576, $2}' || true
+            ) > "${GITHUB_WORKSPACE}/ramdisk_sizes.txt" 2>&1 || true
+            cat "${GITHUB_WORKSPACE}/ramdisk_sizes.txt" || true
+          fi
+
+          ls -lh "${OUT}"/*.img "${OUT}"/OrangeFox* 2>/dev/null || true
+          exit "${RC}"
+
+      - name: Validate size (<= 64 MiB) and collect outputs
+        id: package
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUT="${GITHUB_WORKSPACE}/ofox/out/target/product/whyred"
+          ART="${GITHUB_WORKSPACE}/artifacts"
+          mkdir -p "${ART}"
+
+          shopt -s nullglob
+          IMGS=("${OUT}"/OrangeFox-*.img)
+          ZIPS=("${OUT}"/OrangeFox-*.zip)
+          if [ "${#IMGS[@]}" -eq 0 ] && [ -f "${OUT}/recovery.img" ]; then
+            IMGS=("${OUT}/recovery.img")
+          fi
+          if [ "${#IMGS[@]}" -eq 0 ]; then
+            echo "::error::No recovery image produced"
+            exit 1
+          fi
+
+          MAIN_IMG="${IMGS[0]}"
+          SIZE=$(stat -c%s "${MAIN_IMG}")
+          echo "Built image: ${MAIN_IMG} (${SIZE} bytes)"
+          if [ "${SIZE}" -gt 67108864 ]; then
+            echo "::error::Image exceeds the whyred 64 MiB (67108864 bytes) recovery partition: ${SIZE} bytes"
+            exit 1
+          fi
+
+          python3 -c '
+          import hashlib, re, struct, sys, zlib
+          img = open(sys.argv[1], "rb").read()
+          staged_k = open(sys.argv[2], "rb").read()
+          magic, ksize, kaddr, rsize, raddr, ssize, saddr, tags, pagesize, hdr_ver, os_ver = struct.unpack("<8s10I", img[:48])
+          cmdline = img[64:576].split(b"\x00", 1)[0].decode("ascii", "replace")
+          ver_bits = os_ver >> 11
+          os_a, os_b, os_c = (ver_bits >> 14) & 0x7f, (ver_bits >> 7) & 0x7f, ver_bits & 0x7f
+          pl_bits = os_ver & 0x7ff
+          os_y, os_m = 2000 + (pl_bits >> 4), pl_bits & 0xf
+          print(f"Boot header: magic={magic!r} kernel={ksize} ramdisk_gz={rsize} pagesize={pagesize} hdr_ver={hdr_ver} os={os_a}.{os_b}.{os_c}/{os_y:04d}-{os_m:02d} (0x{os_ver:08x})")
+          print(f"Cmdline ({len(cmdline)} chars): {cmdline}")
+          if os_ver != 0x220001ac:
+              raise SystemExit(f"ERROR: Expected A17 boot header os_ver 0x220001ac (17.0.0/2026-12), got 0x{os_ver:08x}")
+          if rsize > 34603008:
+              raise SystemExit(f"ERROR: compressed ramdisk {rsize} exceeds the safe 33 MiB boot limit (34603008)")
+          if len(cmdline) >= 512:
+              raise SystemExit(f"ERROR: cmdline length {len(cmdline)} reaches 512 byte header limit")
+          packed_k = img[pagesize : pagesize + ksize]
+          if hashlib.sha256(packed_k).hexdigest() != hashlib.sha256(staged_k).hexdigest():
+              raise SystemExit("ERROR: Final recovery.img kernel SHA-256 does NOT match the staged kernel!")
+          idx = packed_k.find(b"\x1f\x8b\x08")
+          dec_obj = zlib.decompressobj(31)
+          dec = dec_obj.decompress(packed_k[idx:])
+          tail = dec_obj.unused_data
+          m = re.search(rb"Linux version [0-9]+\.[0-9]+[^\x00\n]+", dec)
+          ver = m.group(0).decode("ascii", "replace") if m else "unknown"
+          print(f"Verified packed kernel in recovery.img: {ver}")
+          if b"4.19.325-st21-San-Unofficial-Perf" not in dec:
+              raise SystemExit("ERROR: San v1.3 kernel version string missing in final image!")
+          if tail.count(b"\xd0\x0d\xfe\xed") != 1 or b"Whyred" not in tail:
+              raise SystemExit("ERROR: Expected a single whyred DTB in final image!")
+          ' "${MAIN_IMG}" "${GITHUB_WORKSPACE}/ofox/device/xiaomi/whyred/prebuilt/Image.gz-dtb"
+
+          cp -p "${MAIN_IMG}" "${ART}/recovery.img"
+          for f in "${ZIPS[@]}"; do
+            [ -f "$f" ] && cp -p "$f" "${ART}/"
+          done
+
+          cd "${ART}"
+          sha256sum recovery.img *.zip 2>/dev/null > SHA256SUMS.txt || sha256sum * > SHA256SUMS.txt
+          IMG_NAME="recovery.img"
+          ZIP_NAME=$(ls -1 OrangeFox-*.zip 2>/dev/null | head -n1 || true)
+          echo "img_size=${SIZE}" >> "${GITHUB_OUTPUT}"
+          echo "img_name=${IMG_NAME}" >> "${GITHUB_OUTPUT}"
+          echo "zip_name=${ZIP_NAME}" >> "${GITHUB_OUTPUT}"
+          echo "build_date=$(date -u +%Y%m%d-%H%M)" >> "${GITHUB_OUTPUT}"
+          ls -lh "${ART}"
+          cat SHA256SUMS.txt
+
+      - name: Save updated persistent ccache
+        id: ccache_save
+        if: success()
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ github.workspace }}/ccache
+          key: ofox-${{ inputs.manifest_branch }}-whyred-ccache-${{ github.run_id }}
+
+      - name: Save updated Go build cache (GOCACHE)
+        id: gocache_save
+        if: success()
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ github.workspace }}/gocache
+          key: ofox-${{ inputs.manifest_branch }}-whyred-gocache-${{ github.run_id }}
+
+      - name: Prune superseded caches safely (keep within 10 GiB limit)
+        if: success() && steps.ccache_save.outcome == 'success' && steps.gocache_save.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          NEW_CCACHE_KEY: ofox-${{ inputs.manifest_branch }}-whyred-ccache-${{ github.run_id }}
+          NEW_GOCACHE_KEY: ofox-${{ inputs.manifest_branch }}-whyred-gocache-${{ github.run_id }}
+          CCACHE_PREFIX: ofox-${{ inputs.manifest_branch }}-whyred-ccache-
+          GOCACHE_PREFIX: ofox-${{ inputs.manifest_branch }}-whyred-gocache-
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -c '
+          import json, os, urllib.request
+
+          repo = os.environ["REPO"]
+          tok = os.environ["GH_TOKEN"]
+          headers = {
+              "Authorization": f"Bearer {tok}",
+              "Accept": "application/vnd.github+json",
+              "X-GitHub-Api-Version": "2022-11-28",
+          }
+
+          def api(method, path):
+              req = urllib.request.Request(f"https://api.github.com{path}", headers=headers, method=method)
+              with urllib.request.urlopen(req, timeout=30) as resp:
+                  body = resp.read()
+                  return json.loads(body) if body else {}
+
+          caches = api("GET", f"/repos/{repo}/actions/caches?per_page=100").get("actions_caches", [])
+          total_gib = sum(c["size_in_bytes"] for c in caches) / (1024 ** 3)
+          print(f"Found {len(caches)} total repo caches, total size={total_gib:.2f} GiB")
+
+          new_keys = {os.environ["NEW_CCACHE_KEY"], os.environ["NEW_GOCACHE_KEY"]}
+          present_keys = {c["key"] for c in caches}
+          if not new_keys.issubset(present_keys):
+              print(f"New cache keys not yet visible in API ({new_keys - present_keys}); skipping prune for safety.")
+              raise SystemExit(0)
+
+          for prefix in (os.environ["CCACHE_PREFIX"], os.environ["GOCACHE_PREFIX"]):
+              group = sorted([c for c in caches if c["key"].startswith(prefix)], key=lambda c: c["created_at"], reverse=True)
+              for old in group[1:]:
+                  okey = old["key"]
+                  oid = old["id"]
+                  omib = old["size_in_bytes"] / (1024 ** 2)
+                  if okey in new_keys:
+                      continue
+                  print(f"Deleting superseded cache {okey} ({omib:.1f} MiB)")
+                  api("DELETE", f"/repos/{repo}/actions/caches/{oid}")
+          '
+
+      - name: Upload build diagnostics on failure
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-diagnostics-whyred-${{ github.run_number }}
+          path: |
+            ${{ github.workspace }}/build.log
+            ${{ github.workspace }}/ramdisk_sizes.txt
+            ${{ github.workspace }}/ccache_stats.txt
+            ${{ github.workspace }}/earlyoom.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Upload build artifacts
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: OrangeFox-R12-whyred-${{ inputs.manifest_branch }}-b${{ github.run_number }}
+          path: |
+            ${{ github.workspace }}/artifacts/*
+            ${{ github.workspace }}/build.log
+            ${{ github.workspace }}/ramdisk_sizes.txt
+            ${{ github.workspace }}/ccache_stats.txt
+          retention-days: 14
+
+      - name: Create GitHub Release
+        if: success() && inputs.create_release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: R12.0-whyred-${{ github.run_number }}
+          name: OrangeFox R12.0 for Redmi Note 5 Pro (whyred) - build ${{ github.run_number }}
+          prerelease: true
+          body: |
+            Unofficial OrangeFox R12.0 for Xiaomi Redmi Note 5 Pro (`whyred`). **Built by CI, not boot-tested.**
+
+            - Manifest: `${{ inputs.manifest_branch }}`
+            - Skip FBE decryption: `${{ inputs.skip_fbe_decryption }}`
+            - Image: `${{ steps.package.outputs.img_name }}` (`${{ steps.package.outputs.img_size }}` bytes)
+            - Needs a ROM with retrofit dynamic partitions.
+            - Kernel: San 4.19.325 v1.3, GPL-2.0 source at https://github.com/INFIYCOOL/android_kernel_xiaomi_sdm660_419/tree/v1.3
+            - Based on https://github.com/Vektor010/OrangeFox-tulip-R12
+
+            Test first with `fastboot boot recovery.img`, with `/data` backed up.
+          files: ${{ github.workspace }}/artifacts/*
