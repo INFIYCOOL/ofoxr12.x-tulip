@@ -732,6 +732,59 @@ def patch_fbe_dun_and_logging(build_dir: pathlib.Path) -> None:
         print("Patched system/vold/KeyUtil.cpp (retrieveKey failure logging)")
 
 
+ROM_STAMP_SH = r'''# Report the installed ROM's boot header version and patch level to keymaster.
+match_rom_stamp()
+{
+	boot=${ROM_BOOT:-/dev/block/bootdevice/by-name/boot}
+	if [ "$(dd if="$boot" bs=8 count=1 2>/dev/null)" != 'ANDROID!' ]; then
+		log_print 0 "ROM stamp: cannot read the boot header at $boot."
+		return
+	fi
+	hex=$(dd if="$boot" bs=1 skip=44 count=4 2>/dev/null | od -A n -t x1 | tr -d ' \n')
+	if [ ${#hex} -ne 8 ] || [ "$hex" = 00000000 ]; then
+		log_print 0 "ROM stamp: the boot header carries no version ($hex)."
+		return
+	fi
+	v=$((0x${hex:6:2}${hex:4:2}${hex:2:2}${hex:0:2}))
+	major=$(((v >> 25) & 127))
+	minor=$(((v >> 18) & 127))
+	sub=$(((v >> 11) & 127))
+	month=$(printf '%02d' $((v & 15)))
+	spl="$((((v >> 4) & 127) + 2000))-$month"
+	release=$(getprop ro.build.version.release)
+	patch=$(getprop ro.build.version.security_patch)
+	log_print 1 "ROM stamp: raw=$hex boot header=$major.$minor.$sub/$spl build.prop=$release/$patch"
+	if [ "${release%%.*}" != "$major" ]; then
+		release=$major
+		[ "$minor.$sub" = 0.0 ] || release="$major.$minor.$sub"
+		resetprop ro.build.version.release "$release"
+	fi
+	case "$patch" in
+		"$spl"-*) ;;
+		*) resetprop ro.build.version.security_patch "$spl-01" ;;
+	esac
+	log_print 1 "ROM stamp: using $(getprop ro.build.version.release)/$(getprop ro.build.version.security_patch)"
+}
+'''
+
+
+def patch_rom_stamp(build_dir: pathlib.Path) -> None:
+    """Make prepdecrypt report the installed ROM's boot header version and patch level."""
+    prep = build_dir / "device/qcom/twrp-common/crypto/system/bin/prepdecrypt.sh"
+    src = prep.read_text(encoding="utf-8")
+    if "match_rom_stamp" in src:
+        return
+    start = "finish()\n{"
+    ready = '\tsetprop crypto.ready 1\n\tlog_print 1 "crypto.ready='
+    for anchor in (start, ready):
+        if src.count(anchor) != 1:
+            raise RuntimeError(f"Anchor not found once in prepdecrypt.sh: {anchor!r}")
+    src = src.replace(ready, "\tmatch_rom_stamp\n" + ready)
+    src = src.replace(start, ROM_STAMP_SH + "\n" + start)
+    prep.write_text(src, encoding="utf-8")
+    print("Patched prepdecrypt.sh (ROM boot header version/patch level)")
+
+
 def main() -> None:
     if len(sys.argv) != 2:
         raise SystemExit(f"Usage: {sys.argv[0]} <BUILD_DIR>")
@@ -745,6 +798,7 @@ def main() -> None:
     patch_fbe_decryption(build_dir)
     patch_decrypt_service_wait(build_dir)
     patch_fbe_dun_and_logging(build_dir)
+    patch_rom_stamp(build_dir)
 
 
 if __name__ == "__main__":
