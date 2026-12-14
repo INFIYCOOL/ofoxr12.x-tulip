@@ -62,3 +62,23 @@ on boot
     write /sys/block/mmcblk0/queue/iostats 0
     start health-hal-2-1
     setprop sys.usb.config adb
+
+# whyred's keymaster and gatekeeper are not the tulip QTI ones. Run the same
+# pair the bouquet ROM runs on whyred (AOSP HIDL wrappers over keystore.sdm660
+# and gatekeeper.sdm660). A key made by one stack does not open with the other.
+service keymaster-3-0 /system/bin/android.hardware.keymaster@3.0-service.bouquet
+    override
+    user root
+    group root
+    setenv LD_LIBRARY_PATH /system/lib64:/system/lib64/hw:/vendor/lib64
+    disabled
+    oneshot
+    seclabel u:r:recovery:s0
+
+service gatekeeper-1-0 /system/bin/android.hardware.gatekeeper@1.0-service.bouquet
+    override
+    user root
+    group root
+    setenv LD_LIBRARY_PATH /system/lib64:/system/lib64/hw:/vendor/lib64
+    disabled
+    seclabel u:r:recovery:s0
